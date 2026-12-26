@@ -60,7 +60,7 @@ class TopUpNeeded(SystemExit):
         msg = "Your okaypic balance is too low for this"
         if cost_cents is not None and balance_cents is not None:
             msg += f" ({usd(cost_cents)} needed, {usd(balance_cents)} left)"
-        super().__init__(msg + f". Top up from US$2 at {TOP_UP_URL} (card or WeChat Pay), or pay with USDC "
+        super().__init__(msg + f". Top up from US$5 at {TOP_UP_URL} (card or WeChat Pay), or pay with USDC "
                          f"from an agent wallet (x402: POST /api/agent/topup?amount=5, see {X402_DOCS}), then "
                          "re-run: finished work is kept and never charged again.")
 
@@ -254,11 +254,11 @@ def request(method, path, body=None, idempotency_key=None):
 
 
 def data_uri(path, max_px=2048):
-    """Inline a local image as a base64 data URI (the API stores it on its CDN).
-    Large images are downscaled with ffmpeg so reference uploads stay small."""
+    """Inline a local image (or audio file) as a base64 data URI (the API stores it on its CDN).
+    Large images are downscaled with ffmpeg so reference uploads stay small; audio is sent as is."""
     mime = mimetypes.guess_type(path)[0] or "image/png"
     src = path
-    if max_px:
+    if max_px and mime.startswith("image/"):
         small = path + f".{max_px}.jpg"
         if not os.path.exists(small):
             subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", path,

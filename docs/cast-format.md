@@ -30,7 +30,7 @@
 | `style` | Appended to every sheet prompt so sheets and clips share one look. Use the same wording as `shots.json` "style". |
 | `cast.<name>.look` | One sentence of **visible** facts: ethnicity, age, build, hair, face, outfit, accessories. No personality, no backstory — models can't draw those. |
 | `height_cm`, `build` | Written into the prompt ("about 186 cm tall with a slim build; draw true body proportions"). `build`: slim / average / athletic / sturdy / heavy. Without it, everybody comes out average. |
-| `ref` | Optional image (local path or https URL) the sheet must match: a photo, an earlier sheet, a sketch. |
+| `ref` | Optional image (local path or https URL) the sheet must match: a photo, an earlier sheet, a sketch. Always draw the sheet from a photo rather than using the photo as the sheet: one angle is not enough to keep a face. |
 | `places.<name>.look` | Materials, light sources, signature furniture. The sheet is a 2×2 FRONT / TOP-DOWN / BACK / SIDE grid of the **empty** place. |
 
 ## What a character sheet looks like

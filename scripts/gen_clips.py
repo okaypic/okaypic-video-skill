@@ -1,8 +1,9 @@
-"""Render an episode's shots with MiniMax H3 through the okaypic API.
+"""Render an episode's shots through the okaypic API: MiniMax H3, or a long-take model per shot.
 
     python gen_clips.py <episode_dir>              # every shot x every seed
     python gen_clips.py <episode_dir> 01 03 17     # only these shot ids
     python gen_clips.py <episode_dir> --quote      # price what is left to render, submit nothing
+    python gen_clips.py <episode_dir> 05 --retry   # one more try for takes that failed for good
 
 <episode_dir>/shots.json:
     {
@@ -19,6 +20,15 @@
 2048 px) and become <Picture 1>, <Picture 2>... in that order. A shot with `first_frame`
 (a local image or https URL) is rendered in ref_mode "okay": that frame is locked as the opening
 frame while the sheets are still used as references (locked frames are not numbered).
+`"start_from": "21"` does the same with the last frame of shot 21's picked take, so the action or
+camera move carries on exactly where it stopped. It waits until shot 21 is rendered and, when that
+has several takes, picked in edit.json.
+
+`"model"` (per shot, or for the whole episode) switches from minimax-h3 to a long-take model:
+muse-video-2.0 (up to 60 s), happywan (45 s), seedance-2.6-flash / seedance-2.6 / seedance-2.5 (30 s). Such a shot is a
+whole scene, written as `beats` and optionally directed by a storyboard (see longtake.py). It gets
+one take unless the shot has its own "seeds". `voices` name refs/voices/<name>.mp3 (timbre
+references, <Audio 1>, <Audio 2>...).
 
 Resumable: state lives in <episode_dir>/takes/state.json. Re-running skips finished takes and
 keeps polling submitted ones (both already paid), and quotes and submits only what is left.
@@ -37,8 +47,9 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from okaypic_api import TOP_UP_URL, X402_DOCS, balance_cents, budget_left_cents, budget_limit_cents, claim_url, data_uri, download, h3_cost_cents, record_spend, project_tag, request, usd  # noqa: E402
+from okaypic_api import TOP_UP_URL, X402_DOCS, balance_cents, budget_left_cents, budget_limit_cents, claim_url, data_uri, download, h3_cost_cents, quote_cents, record_spend, project_tag, request, usd  # noqa: E402
 from edit import level_take  # noqa: E402
+import longtake as lt  # noqa: E402
 
 MAX_INFLIGHT = 18
 POLL_SECONDS = 20
@@ -56,11 +67,22 @@ def main():
     ep = args[0]
     only = set(args[1:])
     spec = json.load(open(os.path.join(ep, "shots.json"), encoding="utf-8"))
-    # locked frames (ref_mode "okay") need 5-15 s; catch it here instead of a 400 per take
-    short = [s["id"] for s in spec["shots"] if s.get("first_frame")
-             and not 5 <= s.get("duration", spec.get("duration", 10)) <= 15]
-    if short:
-        raise SystemExit(f"shots {', '.join(short)}: with first_frame the duration must be 5-15 s")
+    cast = lt.load_cast(ep)
+    by_id = {s["id"]: s for s in spec["shots"]}
+    # what the API would refuse, caught here instead of a 400 per take
+    bad = []
+    for s in spec["shots"]:
+        if only and s["id"] not in only:
+            continue
+        bad += [f"shot {s['id']}: {x}" for x in lt.problems(spec, s)]
+        if s.get("start_from") and s["start_from"] not in by_id:
+            bad.append(f"shot {s['id']}: start_from {s['start_from']!r} is not a shot")
+        if s.get("board") and s.get("beats") and not quote_only:
+            missing = [os.path.basename(f) for f in lt.board_files(ep, s) if not os.path.exists(f)]
+            if missing:
+                bad.append(f"shot {s['id']}: storyboard not drawn yet ({', '.join(missing)}): run longtake.py first")
+    if bad:
+        raise SystemExit("\n".join(bad))
     takes_dir = os.path.join(ep, "takes")
     os.makedirs(takes_dir, exist_ok=True)
     state_path = os.path.join(takes_dir, "state.json")
@@ -70,17 +92,59 @@ def main():
     def save():
         json.dump(state, open(state_path, "w", encoding="utf-8"), indent=1)
 
+    def seeds_of(shot):
+        # a long take costs as much as several clips: one unless the shot asks for more
+        return shot.get("seeds") or (spec.get("seeds", [1])[:1] if lt.is_long(spec, shot) else spec.get("seeds", [1]))
+
     work = []
     for shot in spec["shots"]:
         if only and shot["id"] not in only:
             continue
-        for i, n in enumerate(spec.get("seeds", [1])):
+        for i, n in enumerate(seeds_of(shot)):
             work.append((f"{shot['id']}_{'abcdef'[i]}", shot, 1000 + int(shot["id"]) * 10 + n))
 
+    prices, waiting = {}, {}
+
     def shot_cost(shot):
-        return h3_cost_cents(spec.get("resolution", "768p"),
-                             shot.get("duration", spec.get("duration", 10)),
-                             shot.get("effort", spec.get("effort", "1x")))
+        model, res, secs = lt.model_of(spec, shot), lt.resolution_of(spec, shot), lt.seconds_of(spec, shot)
+        if model == lt.H3:
+            return h3_cost_cents(res, secs, shot.get("effort", spec.get("effort", "1x")))
+        key = (model, res, secs)
+        if key not in prices:
+            # the free quote endpoint; pictures and voices don't change the price
+            prices[key] = quote_cents("video", {"model": model, "prompt": "quote", "duration": secs, "resolution": res,
+                                                "ratio": spec.get("ratio", "16:9"), "tier": "third-party"})
+            if prices[key] is None:
+                raise SystemExit(f"could not get a price for {model} {res} {secs} s; nothing was charged, try again")
+        return prices[key]
+
+    def source_frame(shot):
+        """The last frame of the take this shot starts from, or why it can't be had yet."""
+        src = by_id[shot["start_from"]]
+        picks_path = os.path.join(ep, "edit.json")
+        picks = json.load(open(picks_path, encoding="utf-8")).get("picks", {}) if os.path.exists(picks_path) else {}
+        take = picks.get(src["id"]) or ("a" if len(seeds_of(src)) == 1 else None)
+        if not take:
+            return None, f"pick a take of shot {src['id']} first (edit.json picks)"
+        mp4 = os.path.join(takes_dir, f"{src['id']}_{take}.mp4")
+        if not os.path.exists(mp4):
+            return None, f"shot {src['id']} is not rendered yet"
+        png = os.path.join(takes_dir, "last", f"{src['id']}_{take}.png")
+        if not os.path.exists(png) or os.path.getmtime(png) < os.path.getmtime(mp4):
+            os.makedirs(os.path.dirname(png), exist_ok=True)
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-sseof", "-0.25", "-i", mp4, "-update", "1", png], check=True)
+        return png, None
+
+    # a failed take is tried twice; --retry allows one more, always under a new client_request_id
+    tries = {k: st.get("attempt", 1) + 1 for k, st in state.items() if st.get("status") == "failed"} if "--retry" in sys.argv else {}
+
+    def given_up(k):
+        st = state.get(k, {})
+        if st.get("status") != "failed":
+            return False
+        if k in tries:
+            return st.get("attempt", 1) >= tries[k]
+        return st.get("attempt", 1) >= 2 or st.get("retryable") is False
 
     def to_submit():
         out = []
@@ -88,7 +152,7 @@ def main():
             st = state.get(k, {})
             if st.get("status") == "completed" or st.get("status") in INFLIGHT:
                 continue
-            if st.get("status") == "failed" and (st.get("attempt", 1) >= 2 or st.get("retryable") is False):
+            if given_up(k):
                 continue
             out.append((k, shot))
         return out
@@ -106,7 +170,7 @@ def main():
     out_of_funds = False
     if left and bal is not None and bal < cost:
         print(f"Not enough balance for the remaining takes ({usd(cost)} needed, {usd(bal)} left). "
-              f"Top up from US$2 at {TOP_UP_URL} or with USDC (x402, {X402_DOCS}) and re-run; "
+              f"Top up from US$5 at {TOP_UP_URL} or with USDC (x402, {X402_DOCS}) and re-run; "
               "finished takes are kept.", flush=True)
         if not flying:
             return
@@ -155,40 +219,54 @@ def main():
             st = state.get(k, {})
             if st.get("status") == "completed" or k in inflight:
                 continue
-            if st.get("status") == "failed" and (st.get("attempt", 1) >= 2 or st.get("retryable") is False):
+            if given_up(k):
                 continue
             if len(inflight) >= MAX_INFLIGHT:
                 break
+            frame = shot.get("first_frame")
+            if frame and not frame.startswith("https://"):
+                frame = os.path.join(ep, frame)
+            if shot.get("start_from"):
+                frame, why = source_frame(shot)
+                if why:
+                    waiting[k] = why
+                    continue
+                waiting.pop(k, None)
             attempt = st.get("attempt", 0) + 1
+            long = lt.is_long(spec, shot)
             body = {
-                "model": "minimax-h3", "prompt": spec.get("style", "") + " " + shot["prompt"],
-                "duration": shot.get("duration", spec.get("duration", 10)),
-                "ratio": spec.get("ratio", "16:9"), "resolution": spec.get("resolution", "768p"),
-                "ref_mode": "omni", "optimize_prompt": True, "seed": seed,
+                "model": lt.model_of(spec, shot),
+                "prompt": lt.long_prompt(spec, cast, shot) if long else lt.h3_prompt(spec, shot),
+                "duration": lt.seconds_of(spec, shot),
+                "ratio": spec.get("ratio", "16:9"), "resolution": lt.resolution_of(spec, shot),
                 "client_request_id": f"{tag}-{k}-{attempt}",
             }
+            # only H3 takes a seed and has the prompt optimizer; the others read the prompt as it is
+            body.update({"tier": "third-party"} if long else {"ref_mode": "omni", "optimize_prompt": True, "seed": seed})
             # `effort` buys more sampling steps. Only send a non-default tier:
             # omitting it is exactly 1x, and an older API would reject the field.
             effort = shot.get("effort", spec.get("effort", "1x"))
-            if effort != "1x":
+            if effort != "1x" and not long:
                 body["effort"] = effort
             media = [{"type": "image", "url": ref(n)} for n in shot.get("refs", [])]
+            if shot.get("board"):
+                media += [{"type": "image", "url": data_uri(f)} for f in lt.board_files(ep, shot)]
+            media += [{"type": "audio", "url": data_uri(os.path.join(ep, "refs", "voices", f"{v}.mp3"))} for v in shot.get("voices", [])]
             if media:
                 body["media"] = media
-            ff = shot.get("first_frame")
-            if ff:
+            if frame:
                 body["ref_mode"] = "okay"
-                body["first_frame"] = ff if ff.startswith("https://") else data_uri(os.path.join(ep, ff), max_px=0)
+                body["first_frame"] = frame if frame.startswith("https://") else data_uri(frame, max_px=0)
             code, r = request("POST", "/api/video/generate", body, body["client_request_id"])
             if code in (200, 201, 202) and r.get("taskId"):
                 state[k] = {"status": "submitted", "taskId": r["taskId"], "seed": seed, "attempt": attempt}
                 inflight.append(k)
                 record_spend(body["client_request_id"], shot_cost(shot))
-                print(f"submitted {k} seed={seed}", flush=True)
+                print(f"submitted {k}" + ("" if long else f" seed={seed}"), flush=True)
             elif code == 402:
                 out_of_funds = True
                 print(f"Balance ran out ({usd(r.get('balanceCents', 0))} left, this take costs "
-                      f"{usd(r.get('costCents', 0))}). Top up from US$2 at {TOP_UP_URL} or with USDC (x402, {X402_DOCS}) "
+                      f"{usd(r.get('costCents', 0))}). Top up from US$5 at {TOP_UP_URL} or with USDC (x402, {X402_DOCS}) "
                       "and re-run; "
                       "nothing already rendered or in flight is charged again.", flush=True)
                 break
@@ -202,7 +280,15 @@ def main():
         inflight = [k for k, s in state.items() if s.get("status") in INFLIGHT]
         remaining = [k for k, _, _ in work if state.get(k, {}).get("status") != "completed"]
         if not inflight:
-            print(f"ALL DONE. completed={len(work) - len(remaining)}/{len(work)} failed={remaining}", flush=True)
+            held = [k for k in remaining if k in waiting]
+            failed = [k for k in remaining if k not in waiting]
+            print(f"ALL DONE. completed={len(work) - len(remaining)}/{len(work)} failed={failed}", flush=True)
+            for k in held:
+                print(f"waiting {k}: {waiting[k]}, then re-run", flush=True)
+            for k, shot, _ in work:
+                if k in failed and lt.model_of(spec, shot) == "muse-video-2.0" and lt.seconds_of(spec, shot) > 30:
+                    print(f"{k} is a Muse video of more than 30 s, and those fail more often (failures are refunded). Try once more with --retry, or "
+                          "split the shot into two of up to 30 s at one of its beats.", flush=True)
             claim = claim_url()
             if claim:
                 print(f"To see these takes on okaypic.com and keep the balance in your own account, open {claim} "

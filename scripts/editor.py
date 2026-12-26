@@ -60,10 +60,11 @@ def project():
     for s in spec["shots"]:
         takes = takes_for(ep_dir, s["id"])
         shots.append({
-            "id": s["id"], "prompt": s["prompt"], "refs": s.get("refs", []), "takes": takes,
+            "id": s["id"], "prompt": editlib.shot_text(s), "refs": s.get("refs", []), "takes": takes,
             "durations": {t: duration(os.path.join(ep_dir, "takes", f"{s['id']}_{t}.mp4")) for t in takes},
         })
-    return {"ep": os.path.basename(ep_dir), "shots": shots, "edit": cfg, "level": STATE["level"]}
+    w, h = editlib.size_of(spec)
+    return {"ep": os.path.basename(ep_dir), "frame": [w, h], "shots": shots, "edit": cfg, "level": STATE["level"]}
 
 
 def run_export(lang):
@@ -193,7 +194,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             shot = next(s for s in spec["shots"] if s["id"] == sid)
             take = body.get("take") or cfg.get("picks", {}).get(sid, "a")
             mp4 = os.path.join(ep_dir, "takes", f"{sid}_{take}.mp4")
-            self.send_json({"captions": editlib.auto_captions(mp4, shot["prompt"])})
+            self.send_json({"captions": editlib.auto_captions(mp4, editlib.shot_text(shot))})
         elif path == "/api/export":
             if STATE["export"]["running"]:
                 return self.send_json({"ok": False, "error": "export already running"}, 409)

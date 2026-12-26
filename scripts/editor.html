@@ -465,6 +465,11 @@ $('#exportBoth').onclick = () => exportLang(['en', 'zh']);
 // ---------- boot ----------
 (async () => {
   P = await (await fetch('/api/project')).json();
+  if (P.frame) {  // the film's own ratio (vertical, square...)
+    const [w, h] = P.frame, scr = $('#screen').style;
+    scr.aspectRatio = `${w}/${h}`;
+    if (w <= h) scr.maxWidth = `calc((100vh - 420px) * ${(w / h).toFixed(4)})`;
+  }
   $('#title').textContent = `okaypic editor · ${P.ep}`;
   renderTimeline();
   $('#fit').click();

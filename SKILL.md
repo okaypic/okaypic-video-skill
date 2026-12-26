@@ -1,15 +1,19 @@
 ---
 name: okaypic-video
-description: Make short films, episodic series and ads with AI video through the okaypic.com API (MiniMax H3 video with generated voices, GPT/Gemini images for character sheets). Use when the user wants to write, generate, assemble or edit an AI-generated video, series episode, promo or ad with okaypic, or asks about okaypic's API. Covers planning the shot list, character reference sheets, batch rendering takes, picking takes from contact sheets, burned-in captions in English and Chinese, a local editing UI, and cost control.
+description: Make short films, episodic series and ads with AI video through the okaypic.com API (MiniMax H3 clips with generated voices; long takes of up to 60 s with Muse Video 2.0, HappyWan or Seedance; Nano Banana / GPT Image for character sheets and storyboards). Use when the user wants to write, generate, assemble or edit an AI-generated video, series episode, promo or ad with okaypic, or asks about okaypic's API. Covers planning the shot list, character reference sheets, storyboards, whole scenes as one video, batch rendering takes, picking takes from contact sheets, burned-in captions in English and Chinese, a local editing UI, and cost control.
 ---
 
 # okaypic video skill
 
 You are producing a video with the okaypic.com API: images for character/location reference
-sheets, MiniMax H3 for 1–15 s clips with generated dialogue, sound and music, ffmpeg to cut it
-together. The scripts in `scripts/` do the mechanical work; your job is the creative work and
+sheets, MiniMax H3 for 1–15 s clips with generated dialogue and sound, long-take models for whole
+scenes of up to 30–60 s in one video, ffmpeg to cut it together. The scripts in `scripts/` do the mechanical work; your job is the creative work and
 quality control. Everything below has been used to ship real episodes; follow it unless the user
 asks for something else.
+
+For a music video use the sister skill,
+[okaypic-music-video](https://github.com/okaypic/okaypic-music-video-skill): it cuts to the song and
+lip-syncs the singer.
 
 ## Setup (once)
 
@@ -39,9 +43,10 @@ Costs are small but real: one 10 s clip at 768p is US$0.10, a sheet US$0.02–0.
 the estimate before each paid step and **get their OK on the plan before generating anything**.
 
 1. **Plan with the user.** Concept, tone, language, aspect ratio (16:9 unless they say
-   otherwise), length. For a series, write an outline first (world, characters, per-episode hook
+   otherwise; 9:16 for vertical dramas), length, and how to film it: short H3 clips, long takes, or
+   both (see "Long takes" below). For a series, write an outline first (world, characters, per-episode hook
    and ending) and iterate until they sign off. Keep a `outline.md` in the project.
-2. **Script as a shot list.** One shot = one H3 clip of 5–10 s. For each shot: location, action
+2. **Script as a shot list.** One shot = one H3 clip of 5–10 s, or one long take of a whole scene. For each shot: location, action
    beat by beat, the exact spoken lines in double quotes, the voice (age, accent, mood), sound.
    Write it in `docs/shots-format.md` form (`shots.json`). Put the hook in shot 1: the first three
    seconds decide whether anyone keeps watching. ≤ 12 words per line of dialogue; H3 is most
@@ -50,29 +55,33 @@ the estimate before each paid step and **get their OK on the plan before generat
    `python scripts/gen_sheets.py ep01`. Show the user the sheets (they are the faces every clip
    will inherit) and regenerate until approved.
    **If you have your own image tool, use it for the sheets** (e.g. Codex, which has
-   gpt-image-2.5 built in): run `python scripts/gen_sheets.py ep01 --prompts-only`, render each
+   an image model built in): run `python scripts/gen_sheets.py ep01 --prompts-only`, render each
    `refs/sheets/<name>.prompt.txt` with your tool as a 16:9 image (attach the entry's `ref` photo
    when it has one) and save it as `refs/sheets/<name>.png`. That costs the user nothing on
    okaypic. Fall back to the API (`gen_sheets.py ep01 --missing`) for anything your tool can't do.
    Agents without an image tool (Claude Code and most others) use `gen_sheets.py` directly.
+   A user's photo of a person is the entry's `ref`, not the sheet itself: one photo shows one angle and
+   one outfit, and the face drifts from the second clip on. Draw the sheet from it.
    Rules that matter:
    - State ethnicity, age, build and height explicitly; models default to a generic face otherwise.
    - One retained visual anchor per character (a tie, a scar, a hat) survives across styles.
    - A character who changes form (human → creature) needs one sheet per form.
    - Write positive descriptions only ("clean white background"), never "no text / no watermark":
      naming a thing summons it.
-4. **Render takes.** `python scripts/gen_clips.py ep01` renders every shot × every seed (2 seeds
+4. **Storyboards** (only for long takes with `"board": true`). `python scripts/longtake.py ep01`, then
+   check every page and show it to the user before the video is paid for.
+5. **Render takes.** `python scripts/gen_clips.py ep01` renders every shot × every seed (2 seeds
    is the sweet spot). Run it detached and tail `takes/run.log`; with 18 in flight a clip takes
    10–20 min, so a 25-shot episode is 30–60 min. Review the 5-frame contact sheets
    (`takes/<shot>_<take>.jpg`), not the videos: pick on character consistency first, then energy.
    Re-run only the shots that failed or misfired (`gen_clips.py ep01 07 12`); the script is
    resumable and never charges twice for the same `client_request_id`.
-5. **Cut.** `python scripts/edit.py ep01 --autotime` fills caption timings from the audio; then
+6. **Cut.** `python scripts/edit.py ep01 --autotime` fills caption timings from the audio; then
    `python scripts/editor.py ep01` opens the local editing UI (pick takes, trim heads/tails,
    nudge captions while watching, write Chinese captions, export EN/ZH). Or edit `edit.json` by
-   hand and run `python scripts/edit.py ep01 --lang en`. Output: 1280×720, CRF 20, loudness
+   hand and run `python scripts/edit.py ep01 --lang en`. Output: 720p in the `shots.json` ratio, CRF 20, loudness
    −14 LUFS, `+faststart`.
-6. **Verify.** Make a frame sheet of the final file
+7. **Verify.** Make a frame sheet of the final file
    (`ffmpeg -i out.mp4 -vf "fps=1/8,scale=256:-1,tile=8x4" -frames:v 1 sheet.jpg`) and look at
    it. You cannot hear the audio: say so, and ask the user to listen once before posting,
    especially for caption timing.
@@ -90,11 +99,29 @@ the estimate before each paid step and **get their OK on the plan before generat
 - H3 writes real text on screens and signs sometimes, but not reliably; plan overlays.
 - Crowds, exact blocking, or strict continuity with the previous shot: render the opening frame
   as an image first (reference sheets as `images`), then lock it with `first_frame` in the shot
-  (ref_mode "okay"). See `docs/prompting-h3.md`.
+  (ref_mode "okay"). See `docs/prompting-h3.md`. To carry on exactly where the previous shot stopped,
+  set `"start_from": "<its id>"` instead: its last frame becomes this shot's first.
+- Say it when nobody speaks ("No dialogue. Only the rain."), or H3 may make people talk. Lines are
+  spoken in the language they are written in.
+- Pace: a calm beat takes 3–5 s, a blow in a fight 1–2.5 s. Five actions in a 5 s clip come out as mush.
+- Describe background people if the place should have any; otherwise it is empty.
 - Loudness of generated takes varies by 15 dB. Every take gets a levelled copy
   (`takes/leveled/`, −16 LUFS) as soon as it is downloaded; the editor previews and `edit.py`
   renders from those copies, then normalises the programme to −14 LUFS. If a narration is still
   buried, set the clip's volume slider in the editor (or `"gain": {"02": 4}` in `edit.json`).
+
+## Long takes (a whole scene as one video)
+
+Many short clips drift: a new room, a new light, people swapping sides. For a scene that stays in one
+place, set `"model"` on the shot and write its cuts as `beats`; the scene comes back as one video.
+Full guide, models and prices: `docs/long-takes.md`. In short:
+
+- `muse-video-2.0` (up to 60 s, 720p, ~US$0.16 per 10 s) is the one to start with; `happywan` goes to
+  45 s, the `seedance-2.x` models to 30 s and cost several times more.
+- `"board": true` draws a black-and-white storyboard from the sheets first (US$0.03 a page).
+- Muse videos over 30 s fail more often. They are refunded and retried once; after that ask the user:
+  one more try (`--retry`), or split into two of up to 30 s.
+- One take per long shot unless it has its own `"seeds"`.
 
 ## Balance and top-ups
 
@@ -104,7 +131,7 @@ the estimate before each paid step and **get their OK on the plan before generat
   charges for what is left.
 - The scripts check the balance and stop with a top-up link when it won't cover the batch, or when
   the API answers 402 mid-batch (in-flight takes keep rendering and are downloaded). Tell the user
-  plainly: what it costs, what is left, that they can top up from US$2 at
+  plainly: what it costs, what is left, that they can top up from US$5 at
   https://okaypic.com/billing (card or WeChat Pay) or with USDC (below), and that re-running
   continues where it stopped.
   New accounts start with a small free credit that runs out after a few clips; say so before
@@ -156,7 +183,8 @@ scripts/okaypic_api.py budget` prints what was spent and what is left.
 
 - `scripts/okaypic_api.py` – API client (env/.env key, idempotency, inline base64 media, curl fallback)
 - `scripts/gen_sheets.py` – character and location reference sheets from `cast.json`
-- `scripts/gen_clips.py` – batch H3 rendering from `shots.json`, resumable, contact sheets
+- `scripts/longtake.py` – storyboard pages for long takes; model limits and long-take prompts
+- `scripts/gen_clips.py` – batch rendering from `shots.json` (H3 and long takes), resumable, contact sheets
 - `scripts/edit.py` – assemble, captions (en/zh), end card, loudness
 - `scripts/editor.py` + `editor.html` – local editing UI on http://127.0.0.1:8765
 - `scripts/fetch_fonts.py` – download the caption fonts

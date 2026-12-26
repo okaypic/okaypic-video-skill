@@ -22,9 +22,14 @@ MiniMax H3 through this skill; the cut and captions are `edit.py`.
 [50-second teaser](https://okaypic.b-cdn.net/marketing/goblin-city/goblin-city-ep01-teaser-en.mp4)
 
 ```
-plan  →  shot list  →  reference sheets  →  takes (H3)  →  pick & cut  →  EN / ZH export
-            shots.json      cast.json         gen_clips.py     editor.py       edit.py
+plan  →  shot list  →  reference sheets  →  storyboards  →  takes  →  pick & cut  →  EN / ZH export
+         shots.json    cast.json            longtake.py     gen_clips.py  editor.py     edit.py
 ```
+
+**Whole scenes in one video.** Shots are MiniMax H3 clips of up to 15 s by default. A shot can also be
+a long take: a scene with all its cuts as one video of up to 60 s (Muse Video 2.0, HappyWan,
+Seedance), directed by a storyboard page drawn from your character sheets, so people, clothes and
+light stay the same from cut to cut. See [docs/long-takes.md](docs/long-takes.md).
 
 ## Install the skill
 
@@ -44,7 +49,7 @@ the character sheets with its own built-in image model, so only the video clips 
 okaypic API.
 
 New okaypic accounts get US$0.30 of free credit — enough for a few test clips. After that, top up
-from US$2; `python scripts/gen_clips.py ep01 --quote` shows exactly what a batch will cost first.
+from US$5 by card; `python scripts/gen_clips.py ep01 --quote` shows exactly what a batch will cost first.
 
 Requirements: Python 3.9+, `ffmpeg` + `ffprobe` on PATH, an okaypic API key
 (`OKAYPIC_API_KEY` in the environment or a `.env` file). Get a key and read the API reference at
@@ -75,10 +80,11 @@ python scripts/edit.py ep01 --lang zh             # or export from the command l
 | `SKILL.md` | The skill: the workflow Claude follows, prompting rules, guardrails |
 | `scripts/okaypic_api.py` | Minimal API client: `.env` key, idempotent submits, polling, inline base64 media |
 | `scripts/gen_sheets.py` | Character sheets (front/profile close-ups + front/side/back full body) and location sheets from `cast.json` |
-| `scripts/gen_clips.py` | Batch MiniMax H3 rendering from `shots.json`: 2 seeds per shot, ≤18 in flight, resumable, `--quote` prices only what is left, 5-frame contact sheet per take |
+| `scripts/longtake.py` | Storyboard pages for long takes, and what each video model can do |
+| `scripts/gen_clips.py` | Batch rendering from `shots.json`, MiniMax H3 or a long-take model per shot: 2 seeds per H3 shot, ≤18 in flight, resumable, `--quote` prices only what is left, 5-frame contact sheet per take |
 | `scripts/edit.py` | Final cut: picks, trims, burned-in captions (en/zh), end card, per-clip levelling + −14 LUFS |
 | `scripts/editor.py` + `editor.html` | Local editing UI: pick takes, trim, nudge captions while watching, write translations, export |
-| `docs/` | File formats, H3 prompting guide, API cheat-sheet, editor manual |
+| `docs/` | File formats, H3 prompting guide, long takes, API cheat-sheet, editor manual |
 | `examples/goblin-city-ep01/` | A finished episode's `shots.json`, `cast.json`, `edit.json` |
 
 ## The editing UI
@@ -92,13 +98,14 @@ background and link the result when done.
 
 ![editor](docs/editor.jpg)
 
-## Costs (okaypic list prices, Oct 2026)
+## Costs (okaypic list prices, Dec 2026)
 
 | Step | Price |
 |---|---|
 | MiniMax H3 clip, 768p | US$0.01 per second → US$0.10 for 10 s |
 | MiniMax H3 clip, 480p | US$0.007 per second |
-| Character sheet, GPT Image 2.5 @ 2k | US$0.03 |
+| Long take, Muse Video 2.0, 720p | about US$0.016 per second → US$0.47 for 30 s |
+| Character sheet or storyboard page, Nano Banana 3 or GPT Image 2.6 @ 2k | US$0.03 |
 | Character sheet, Gemini 3.1 Flash | US$0.02 |
 
 A 25-shot episode at two takes per shot is ~US$5. Failed tasks are refunded; retrying a request
@@ -109,6 +116,11 @@ finished takes are skipped, takes already submitted are polled rather than resub
 what is left is quoted and submitted. A submit whose response was lost is resent with the same
 `client_request_id`, so the API returns the original task instead of charging again. A failed
 take was refunded; it is retried once under a new id.
+
+## Related
+
+[okaypic-music-video-skill](https://github.com/okaypic/okaypic-music-video-skill): music videos cut to
+your song, with lip-sync. [okaypic-ads-skill](https://github.com/okaypic/okaypic-ads-skill): product ads.
 
 ## License
 

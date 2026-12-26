@@ -1,7 +1,7 @@
 """Character / location reference sheets through the okaypic image API.
 
     python gen_sheets.py <episode_dir> [name ...]        # default: every entry in cast.json
-    python gen_sheets.py <episode_dir> --model gemini-3.1-flash-image-preview
+    python gen_sheets.py <episode_dir> --model gpt-image-2.6
     python gen_sheets.py <episode_dir> --prompts-only   # write refs/sheets/<name>.prompt.txt, render nothing
     python gen_sheets.py <episode_dir> --missing        # only entries without a sheet yet
 
@@ -29,7 +29,8 @@ white background, so one image carries everything a video model needs to keep th
 consistent. A place sheet is a 2x2 grid: FRONT / TOP-DOWN / BACK / SIDE of an empty location.
 Pass "ref" (a local image or https URL) to pin a face or outfit you already have.
 
-Default model gpt-image-2.5 at 2k (US$0.03). gemini-3.1-flash-image-preview is cheaper and fine.
+Default model nano-banana-3 at 2k (US$0.03); gpt-image-2.6 is the same price, worth a try when a
+face or an outfit keeps missing. gemini-3.1-flash-image-preview is cheaper and fine.
 """
 import argparse
 import json
@@ -83,8 +84,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("episode_dir")
     ap.add_argument("names", nargs="*")
-    ap.add_argument("--model", default="gpt-image-2.5")
-    ap.add_argument("--resolution", default="2k", help="gpt-image-2.5 / seedream only: 1k, 2k, 4k")
+    ap.add_argument("--model", default="nano-banana-3")
+    ap.add_argument("--resolution", default="2k", help="1k, 2k, 4k (models that take a resolution)")
     ap.add_argument("--take", type=int, default=1, help="bump to regenerate with a fresh idempotency key")
     ap.add_argument("--prompts-only", action="store_true", help="write the prompts, do not call the API")
     ap.add_argument("--missing", action="store_true", help="skip entries that already have a sheet")
@@ -110,7 +111,7 @@ def main():
         else:
             prompt = place_prompt(c["look"], style)
         body = {"model": a.model, "prompt": prompt, "ratio": "16:9"}
-        if a.model in ("gpt-image-2.5", "doubao-seedream-5.0"):
+        if a.model in ("nano-banana-3", "gpt-image-2.6", "gpt-image-2.5", "doubao-seedream-5.0"):
             body["resolution"] = a.resolution
         if ref:
             body["images"] = [ref if ref.startswith("https://") else data_uri(os.path.join(ep, ref))]

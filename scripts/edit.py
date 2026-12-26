@@ -1,4 +1,4 @@
-"""Assemble an episode from picked takes: 1280x720/30fps, burned-in captions (en or zh),
+"""Assemble an episode from picked takes: 720p in the shots' ratio, 30fps, burned-in captions (en or zh),
 optional end card, per-clip levelling + final loudnorm.
 
     python edit.py <episode_dir> [--lang en|zh] [--autotime]
@@ -40,6 +40,25 @@ def find_assets(ep_dir):
             return cand
         d = os.path.dirname(d)
     raise SystemExit("no assets/ folder found above the episode directory (run fetch_fonts.py there)")
+
+
+# the film's frame, by shots.json "ratio"
+SIZES = {"16:9": (1280, 720), "9:16": (720, 1280), "1:1": (960, 960), "4:3": (960, 720), "3:4": (720, 960), "21:9": (1680, 720)}
+
+
+def size_of(spec):
+    return SIZES.get(spec.get("ratio", "16:9"), SIZES["16:9"])
+
+
+def fit(size):
+    """Fill the frame without stretching (models return e.g. 1344x768 or 1280x704)."""
+    w, h = size
+    return f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},setsar=1,fps=30"
+
+
+def shot_text(shot):
+    """Everything written for a shot (a long take has beats): its quoted lines are the captions."""
+    return " ".join([shot.get("prompt", "")] + [b.get("action", "") for b in shot.get("beats", [])]).strip()
 
 
 def probe_duration(mp4):
@@ -92,16 +111,17 @@ def auto_captions(mp4, prompt):
     return [{"start": a, "end": b, "en": t, "zh": ""} for a, b, t in time_lines(quoted_lines(prompt), segs, dur)]
 
 
-def wrap(text, lang):
+def wrap(text, lang, width=1280):
+    n = max(8, round((24 if lang == "zh" else 46) * min(width, 1280) / 1280))
     if lang == "zh":
         text = text.strip()
-        return "\n".join(text[i:i + 24] for i in range(0, len(text), 24))
-    return "\n".join(textwrap.wrap(text, 46))
+        return "\n".join(text[i:i + n] for i in range(0, len(text), n))
+    return "\n".join(textwrap.wrap(text, n))
 
 
-def drawtext(font, textfile, start, end, size):
+def drawtext(font, textfile, start, end, size, bottom=70):
     return (f"drawtext=fontfile={font}:textfile={textfile}:fontsize={size}:fontcolor=white:"
-            f"borderw=4:bordercolor=black@0.85:line_spacing=4:x=(w-text_w)/2:y=h-70-text_h:"
+            f"borderw=4:bordercolor=black@0.85:line_spacing=4:x=(w-text_w)/2:y=h-{bottom}-text_h:"
             f"enable='between(t,{start:.2f},{end:.2f})'")
 
 
@@ -109,20 +129,22 @@ def esc(s):
     return s.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\\\\\'").replace("%", "\\%")
 
 
-def render_endcard(ep_dir, assets, assets_rel, font_en, card):
+def render_endcard(ep_dir, assets, assets_rel, font_en, card, frame=(1280, 720)):
+    w, h = frame
+    top = (h - 720) // 2  # the card is laid out on 720 lines, centred in a taller frame
     title, sub = card.get("title", ""), card.get("sub", "")
     price = card.get("price", "Made with okaypic.com")
     has_logo = os.path.exists(os.path.join(assets, "logo.png"))
-    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x1a1108:s=1280x720:d=3.5:r=30"]
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", f"color=c=0x1a1108:s={w}x{h}:d=3.5:r=30"]
     if has_logo:
         cmd += ["-i", f"{assets_rel}/logo.png"]
     cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
     graph = "[0:v]vignette=PI/3.5[bg];"
-    graph += "[1:v]scale=360:-1:flags=lanczos[lg];[bg][lg]overlay=(W-w)/2:120[v1];" if has_logo else "[bg]null[v1];"
-    graph += (f"[v1]drawtext=fontfile={font_en}:text='{esc(title)}':fontsize=72:fontcolor=white:x=(w-text_w)/2:y=330,"
-              f"drawtext=fontfile={font_en}:text='{esc(sub)}':fontsize=36:fontcolor=0xb9ab95:x=(w-text_w)/2:y=425,"
-              f"drawtext=fontfile={font_en}:text='okaypic.com':fontsize=44:fontcolor=0xf5c542:x=(w-text_w)/2:y=500,"
-              f"drawtext=fontfile={font_en}:text='{esc(price)}':fontsize=24:fontcolor=0xb9ab95:x=(w-text_w)/2:y=575,"
+    graph += f"[1:v]scale=360:-1:flags=lanczos[lg];[bg][lg]overlay=(W-w)/2:{top + 120}[v1];" if has_logo else "[bg]null[v1];"
+    graph += (f"[v1]drawtext=fontfile={font_en}:text='{esc(title)}':fontsize={min(72, int((w - 80) / (0.62 * max(1, len(title)))))}:fontcolor=white:x=(w-text_w)/2:y={top + 330},"
+              f"drawtext=fontfile={font_en}:text='{esc(sub)}':fontsize={min(36, int((w - 80) / (0.62 * max(1, len(sub)))))}:fontcolor=0xb9ab95:x=(w-text_w)/2:y={top + 425},"
+              f"drawtext=fontfile={font_en}:text='okaypic.com':fontsize=44:fontcolor=0xf5c542:x=(w-text_w)/2:y={top + 500},"
+              f"drawtext=fontfile={font_en}:text='{esc(price)}':fontsize=24:fontcolor=0xb9ab95:x=(w-text_w)/2:y={top + 575},"
               "fade=t=in:st=0:d=0.4,format=yuv420p[v]")
     cmd += ["-filter_complex", graph, "-map", "[v]", "-map", f"{2 if has_logo else 1}:a", "-t", "3.5",
             "-c:v", "libx264", "-crf", "18", "-c:a", "aac", "-b:a", "160k", "endcard.mp4"]
@@ -194,7 +216,7 @@ def fill_missing_captions(ep_dir, spec, cfg):
         sid = shot["id"]
         mp4 = take_path(ep_dir, cfg, sid)
         if sid not in caps and os.path.exists(mp4):
-            caps[sid] = auto_captions(mp4, shot["prompt"])
+            caps[sid] = auto_captions(mp4, shot_text(shot))
             changed = True
     return changed
 
@@ -212,6 +234,9 @@ def render(ep_dir, lang="en", log=print):
     if not os.path.exists(os.path.join(assets, fonts[lang])):
         raise SystemExit(f"font not found: {os.path.join(assets, fonts[lang])} (run fetch_fonts.py or set edit.json fonts)")
     size = 44 if lang == "en" else 42
+    frame = size_of(spec)
+    # vertical video: above the buttons and text TikTok / Reels / Shorts put over the bottom
+    bottom = 70 if frame[0] >= frame[1] else round(frame[1] * 0.2)
 
     skip, trims = set(cfg.get("skip", [])), cfg.get("trim", {})
     cap_dir = os.path.join(ep_dir, "captions")
@@ -231,7 +256,7 @@ def render(ep_dir, lang="en", log=print):
         tr = trims.get(sid, {})
         tin = float(tr.get("in", 0) or 0)
         tout = min(float(tr.get("out") or dur), dur)
-        vchain = f"trim=start={tin:.3f}:end={tout:.3f},setpts=PTS-STARTPTS,scale=1280:720,setsar=1,fps=30"
+        vchain = f"trim=start={tin:.3f}:end={tout:.3f},setpts=PTS-STARTPTS,{fit(frame)}"
         for j, cap in enumerate(cfg.get("captions", {}).get(sid, [])):
             text = (cap.get(lang) or "").strip()
             a, b = float(cap["start"]) - tin, float(cap["end"]) - tin
@@ -239,9 +264,9 @@ def render(ep_dir, lang="en", log=print):
                 continue
             a, b = max(a, 0.0), min(b, tout - tin)
             tf = f"captions/{sid}_{j}_{lang}.txt"
-            with open(os.path.join(ep_dir, tf), "w", encoding="utf-8") as f:
-                f.write(wrap(text, lang))
-            vchain += "," + drawtext(font, tf, a, b, size)
+            with open(os.path.join(ep_dir, tf), "w", encoding="utf-8", newline="\n") as f:
+                f.write(wrap(text, lang, frame[0]))
+            vchain += "," + drawtext(font, tf, a, b, size, bottom)
             timeline.append((round(t0 + a, 1), round(t0 + b, 1), sid, text))
         vparts.append(f"[{idx}:v]{vchain}[v{idx}]")
         gain = float(cfg.get("gain", {}).get(sid, 0) or 0)
@@ -253,10 +278,10 @@ def render(ep_dir, lang="en", log=print):
         t0 += tout - tin
 
     if "endcard" in cfg:
-        render_endcard(ep_dir, assets, assets_rel, font_en, cfg["endcard"])
+        render_endcard(ep_dir, assets, assets_rel, font_en, cfg["endcard"], frame)
         idx = len(inputs)
         inputs.append("endcard.mp4")
-        vparts.append(f"[{idx}:v]scale=1280:720,setsar=1,fps=30[v{idx}]")
+        vparts.append(f"[{idx}:v]{fit(frame)}[v{idx}]")
         aparts.append(f"[{idx}:a]aformat=sample_rates=48000:channel_layouts=stereo[a{idx}]")
         t0 += 3.5
     n = len(inputs)

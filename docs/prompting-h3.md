@@ -72,7 +72,9 @@ speakers in one shot, two different characters who look alike, "no X" phrasing.
 | `first-last` | `first_frame` (+ `last_frame`), no `media` | Pure interpolation between frames. |
 | `lip-sync` | exactly 1 image + 1 audio | Audio-driven talking head; the video is as long as the audio. |
 
-`gen_clips.py` switches to `okay` automatically when a shot has `first_frame`.
+`gen_clips.py` switches to `okay` automatically when a shot has `first_frame` or `start_from`.
+
+For scenes longer than 15 s, or with several cuts in one place, see [long-takes.md](long-takes.md).
 
 ## Picking takes
 

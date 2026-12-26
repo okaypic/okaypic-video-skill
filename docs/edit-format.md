@@ -48,7 +48,7 @@ side. Lines wrap automatically (46 Latin characters / 24 CJK characters per line
   download, `editor.py` on startup, `edit.py` before a render (`--level` does only that). H3 takes
   vary from −26 to −10 LUFS between clips; the editor preview and the cut both use the levelled
   copies, so what you hear while editing is what you get.
-- Every clip: `trim`, scale to 1280×720, 30 fps, captions burned in with a black border, `gain`.
+- Every clip: `trim`, scale and crop to 720p in the `shots.json` ratio (16:9 → 1280×720, 9:16 → 720×1280), 30 fps, captions burned in with a black border, `gain`.
 - Hard-cut concat, then the whole programme is normalised to −14 LUFS / −1.5 dBTP.
 - H.264 CRF 20 slow, AAC 192 kbps, `+faststart`. A 5-minute episode is ~80 MB.
 - `filter_<lang>.txt` (the ffmpeg filter graph) and `captions/timeline_<lang>.txt` (every caption

@@ -29,12 +29,17 @@ One file per episode. `gen_clips.py` renders it; `edit.py` cuts it in this order
 | Field | Meaning |
 |---|---|
 | `style` | Prepended to every prompt. Keep it one sentence; it is what makes the episode look like one film. |
-| `seeds` | How many takes per shot and their seed suffix. Take letters are `a, b, c…`; seed = `1000 + 10 × shot id + n`. Two takes is the sweet spot. |
-| `duration` / `resolution` / `ratio` | Defaults for every shot (`duration` can be overridden per shot). 1–15 s; 480p / 768p / 1080p (1080p: ≤ 10 s, omni only). |
+| `seeds` | How many takes per shot and their seed suffix. Take letters are `a, b, c…`; seed = `1000 + 10 × shot id + n`. Two takes is the sweet spot. Can be set per shot; a long take gets one take unless it has its own. |
+| `model` | Video model for the episode, default `minimax-h3`. Can be set per shot: see [long-takes.md](long-takes.md). |
+| `duration` / `resolution` / `ratio` | Defaults for every shot (`duration` and `resolution` can be overridden per shot). H3: 1–15 s; 480p / 768p / 1080p (1080p: ≤ 10 s, omni only). A long-take shot whose model does not have the episode's resolution uses that model's default. The cut follows `ratio` (9:16 → 720×1280). |
 | `effort` | Optional, `1x` (default) / `1.5x` / `2x` — a better render. Can be set per shot too. Leave it out unless a shot needs it; see prompting-h3.md. |
 | `shots[].id` | Numeric string, unique. Order in the array is the cut order; ids don't have to be sorted (insert "26" after "10" when you add a shot later). |
 | `shots[].refs` | Sheet names from `refs/sheets/<name>.png`, becoming `<Picture 1>`, `<Picture 2>`… in that order. Up to 9. Empty for pure scenery. |
 | `shots[].prompt` | Plain English, see [prompting-h3.md](prompting-h3.md). Dialogue in double quotes — `edit.py` extracts those as the captions. |
+| `shots[].beats` | The cuts inside one video, in order: `{"s": seconds, "camera": "...", "action": "..."}`. The shot's length is their sum. For long takes. |
+| `shots[].board` | `true`: direct the long take with a storyboard drawn by `longtake.py`. |
+| `shots[].voices` | Optional voice samples `refs/voices/<name>.mp3`, becoming `<Audio 1>`, `<Audio 2>`… H3 takes 3. |
+| `shots[].start_from` | Id of another shot: the last frame of its picked take is locked as this shot's opening frame. H3, 5–15 s. |
 | `shots[].first_frame` | Optional image (local path or https URL) locked as the opening frame (ref_mode `okay`). Locked frames are **not** numbered as pictures. |
 
 ## Writing the prompt
