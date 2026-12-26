@@ -70,11 +70,22 @@ speakers in one shot, two different characters who look alike, "no X" phrasing.
 | `omni` (default) | `media` images + audio | Nearly everything. Fastest. |
 | `okay` | `first_frame` / `last_frame` **plus** `media` | Crowds, exact blocking, strict continuity: render the opening frame as an image first (with the sheets as image references), then lock it here. Locked frames are not numbered as pictures. 480p/768p, 5–15 s (≥ 6 s best), slower; under heavy load may fail after 30 min in queue (refunded). |
 | `first-last` | `first_frame` (+ `last_frame`), no `media` | Pure interpolation between frames. |
-| `lip-sync` | exactly 1 image + 1 audio | Audio-driven talking head; the video is as long as the audio. |
+| `lip-sync` | exactly 1 image + 1 audio | Audio-driven talking head; the video is as long as the audio. At 480p / 768p the prompt steers it ("the camera stays still, no cuts") and `seed` works; 1080p ignores both. |
 
 `gen_clips.py` switches to `okay` automatically when a shot has `first_frame` or `start_from`.
 
 For scenes longer than 15 s, or with several cuts in one place, see [long-takes.md](long-takes.md).
+
+## Colours that hold for a whole film
+
+- Naming a look ("teal and orange") hardly changes the picture, and hex codes end up on objects. Say which colour
+  the shadows, the walls and the light have: "shadows are tinted deep teal, walls and background are cool
+  teal-blue, the light on faces and all highlights are warm amber-orange".
+- Put that sentence last, the same words in every prompt, and add "people's clothes and things whose colour is
+  described keep it, seen under this light".
+- Draw the location sheets in those colours and give the clip a `first_frame` that has them: H3 then holds them
+  to the end. In words alone it follows coloured light, but not coloured walls and furniture.
+- For filmed looks only: a drawn style has its own colours.
 
 ## Picking takes
 
